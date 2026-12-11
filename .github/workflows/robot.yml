@@ -1,46 +1,34 @@
-name: Deploy to GitHub Pages
-
+# Robot du Desk : toutes les 10 minutes, va chercher l'agenda, FinancialJuice et les news crypto,
+# puis les publie sur votre site GitHub (https://VOTRE-NOM.github.io/NOM-DU-PROJET/data/…).
+name: Robot du Desk
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: "*/10 * * * *"
   workflow_dispatch:
-
 permissions:
   contents: read
   pages: write
   id-token: write
-
+  actions: read
 concurrency:
-  group: pages
+  group: robot
   cancel-in-progress: false
-
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      # --- Étapes de build : adapte à ton projet ---
-      # Exemple pour un projet Node (Vite, React…) :
-      # - uses: actions/setup-node@v4
-      #   with:
-      #     node-version: 20
-      # - run: npm ci
-      # - run: npm run build
-      # Si c'est un site HTML statique sans build, supprime ce bloc.
-
-      - uses: actions/configure-pages@v5
-
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: ./dist   # ← dossier de sortie du build (ou "." pour un site statique)
-
-  deploy:
-    needs: build
+  robot:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Lancer le robot
+        run: |
+          OWNER=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          export SITE_URL="https://$OWNER.github.io/${GITHUB_REPOSITORY#*/}"
+          node robot.mjs
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
