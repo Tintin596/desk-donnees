@@ -1,5 +1,7 @@
-# Robot du Desk : toutes les 10 minutes, va chercher l'agenda, FinancialJuice et les news crypto,
-# puis les publie sur votre site GitHub (https://VOTRE-NOM.github.io/NOM-DU-PROJET/data/…).
+# Robot du Desk : réveillé toutes les 5 minutes par le relais Cloudflare (et de temps en temps par GitHub, en secours).
+# Il va chercher l'agenda, FinancialJuice et les news crypto, puis les publie sur le site du projet (data/…).
+# La publication GitHub rate parfois (paquet introuvable) : on renvoie un nouveau paquet et on réessaie, 3 essais en tout.
+# Si les 3 essais ratent, le passage suivant rattrape ; GitHub n'envoie un mail que si les données en ligne ont plus d'une heure.
 name: Robot du Desk
 on:
   schedule:
@@ -16,19 +18,80 @@ concurrency:
 jobs:
   robot:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     environment:
       name: github-pages
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
+      - uses: actions/checkout@v7
       - name: Lancer le robot
         run: |
           OWNER=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
           export SITE_URL="https://$OWNER.github.io/${GITHUB_REPOSITORY#*/}"
+          echo "SITE_URL=$SITE_URL" >> "$GITHUB_ENV"
           node robot.mjs
-      - uses: actions/upload-pages-artifact@v4
+
+      - name: Essai 1 - envoi
+        uses: actions/upload-pages-artifact@v5
+        continue-on-error: true
         with:
           path: site
-      - uses: actions/deploy-pages@v4
+      - run: sleep 5
+      - name: Essai 1 - publication
+        id: essai1
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+        with:
+          timeout: 120000
+
+      - if: steps.essai1.outcome != 'success'
+        run: sleep 15
+      - name: Essai 2 - envoi
+        if: steps.essai1.outcome != 'success'
+        uses: actions/upload-pages-artifact@v5
+        continue-on-error: true
+        with:
+          name: github-pages-2
+          path: site
+      - if: steps.essai1.outcome != 'success'
+        run: sleep 10
+      - name: Essai 2 - publication
+        id: essai2
+        if: steps.essai1.outcome != 'success'
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+        with:
+          artifact_name: github-pages-2
+          timeout: 120000
+
+      - if: steps.essai1.outcome != 'success' && steps.essai2.outcome != 'success'
+        run: sleep 30
+      - name: Essai 3 - envoi
+        if: steps.essai1.outcome != 'success' && steps.essai2.outcome != 'success'
+        uses: actions/upload-pages-artifact@v5
+        continue-on-error: true
+        with:
+          name: github-pages-3
+          path: site
+      - if: steps.essai1.outcome != 'success' && steps.essai2.outcome != 'success'
+        run: sleep 15
+      - name: Essai 3 - publication
+        id: essai3
+        if: steps.essai1.outcome != 'success' && steps.essai2.outcome != 'success'
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+        with:
+          artifact_name: github-pages-3
+          timeout: 120000
+
+      - name: Alerte seulement si les données en ligne ont plus d'une heure
+        if: steps.essai1.outcome != 'success' && steps.essai2.outcome != 'success' && steps.essai3.outcome != 'success'
+        run: |
+          TS=$(curl -s --max-time 20 "$SITE_URL/data/meta.json?x=$(date +%s)" | jq -r '.ts // 0' 2>/dev/null || true)
+          case "$TS" in ''|*[!0-9]*) TS=0 ;; esac
+          AGE=$(( ( $(date +%s) - TS / 1000 ) / 60 ))
+          if [ "$AGE" -lt 60 ]; then
+            echo "::warning::Publication ratée 3 fois ; données en ligne vieilles de $AGE min, le prochain passage rattrapera."
+          else
+            echo "::error::Publication ratée et données en ligne vieilles de plus d'une heure."
+            exit 1
+          fi
